@@ -948,6 +948,7 @@ mod transformations {
                             translation: Val2::px(50., 0.),
                             scale: Vec2::new(-1., 1.),
                             rotation: Rot2::degrees(30.),
+                            ..default()
                         },
                         "T 50px x\nS -1.x (refl)\nR 30deg",
                         DARK_CYAN,

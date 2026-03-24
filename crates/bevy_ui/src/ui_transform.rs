@@ -93,8 +93,19 @@ pub struct UiTransform {
     pub translation: Val2,
     /// Scale the node. A negative value reflects the node in that axis.
     pub scale: Vec2,
-    /// Rotate the node clockwise.
+    /// Rotate the node clockwise (in the UI plane, around the screen normal).
     pub rotation: Rot2,
+    /// Tilt around the **horizontal** screen axis (X), in radians — CSS `rotateX`-style.
+    ///
+    /// Kept at `0.` together with [`Self::rotate_y`] and zero [`Self::perspective_distance`]
+    /// preserves the classic pure [`Affine2`] compose (identical to pre-fork behavior).
+    pub rotate_x: f32,
+    /// Tilt around the **vertical** screen axis (Y), in radians — CSS `rotateY`-style.
+    pub rotate_y: f32,
+    /// Faux camera distance for a mild perspective-style shrink when tilting.
+    ///
+    /// `0.` disables this extra factor; only [`Self::rotate_x`] / [`Self::rotate_y`] foreshorten via cosine.
+    pub perspective_distance: f32,
 }
 
 impl UiTransform {
@@ -102,6 +113,9 @@ impl UiTransform {
         translation: Val2::ZERO,
         scale: Vec2::ONE,
         rotation: Rot2::IDENTITY,
+        rotate_x: 0.0,
+        rotate_y: 0.0,
+        perspective_distance: 0.0,
     };
 
     /// Creates a UI transform representing a rotation.
@@ -130,11 +144,34 @@ impl UiTransform {
 
     /// Resolves the translation from the given `scale_factor`, `base_value`, and `target_size`
     /// and returns a 2d affine transform from the resolved translation, and the `UiTransform`'s rotation, and scale.
+    ///
+    /// When [`Self::rotate_x`], [`Self::rotate_y`], and [`Self::perspective_distance`] are all at their
+    /// defaults, this matches the historical behavior (translation + plane rotation + diagonal scale only).
+    ///
+    /// Non-zero tilts approximate foreshortening on the **Affine2** path: X scale is scaled by `cos(rotate_y)`,
+    /// Y scale by `cos(rotate_x)` (clamped so the node does not collapse). With `perspective_distance > 0`,
+    /// an additional mild shrink is applied as tilt magnitude grows.
     pub fn compute_affine(&self, scale_factor: f32, base_size: Vec2, target_size: Vec2) -> Affine2 {
+        let translation = self
+            .translation
+            .resolve(scale_factor, base_size, target_size);
+
+        let mut effective_scale = self.scale;
+        if self.rotate_x != 0.0 || self.rotate_y != 0.0 || self.perspective_distance > 0.0 {
+            let fx = self.rotate_y.cos().clamp(0.12, 1.0);
+            let fy = self.rotate_x.cos().clamp(0.12, 1.0);
+            effective_scale = Vec2::new(effective_scale.x * fx, effective_scale.y * fy);
+            if self.perspective_distance > 0.0 {
+                let d = self.perspective_distance.max(1.0);
+                let tilt = self.rotate_x.abs().max(self.rotate_y.abs());
+                let p = d / (d + tilt * 64.0);
+                effective_scale *= p;
+            }
+        }
+
         Affine2::from_mat2_translation(
-            Mat2::from(self.rotation) * Mat2::from_diagonal(self.scale),
-            self.translation
-                .resolve(scale_factor, base_size, target_size),
+            Mat2::from(self.rotation) * Mat2::from_diagonal(effective_scale),
+            translation,
         )
     }
 }
